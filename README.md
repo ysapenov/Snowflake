@@ -1,45 +1,69 @@
-# Snowflake: end-to-end ELT on TPC-H
+# Snowflake: retail warehouse and cost toolkit
 
+[![SQL parse](https://github.com/ysapenov/Snowflake/actions/workflows/sql-parse.yml/badge.svg)](https://github.com/ysapenov/Snowflake/actions/workflows/sql-parse.yml)
 ![SnowPro Core](https://img.shields.io/badge/SnowPro-Core_Certified_(2023)-29B5E8?logo=snowflake&logoColor=white)
-![Azure](https://img.shields.io/badge/Azure-Blob_%7C_Event_Grid-0078D4?logo=microsoftazure&logoColor=white)
-![Power BI](https://img.shields.io/badge/Power_BI-Snowflake_source-F2C811?logo=powerbi&logoColor=black)
+![Snowpark](https://img.shields.io/badge/Snowpark-Python-29B5E8?logo=snowflake&logoColor=white)
 
-This is the hands-on lab I completed while preparing for the **SnowPro Core certification** (passed in 2023). It builds a complete pipeline on the TPC-H benchmark data, starting from files in Azure Blob Storage and ending in a Power BI dashboard. Each step's SQL is in [`Hands-on Lab/sql/`](Hands-on%20Lab/sql/), and the [full report with screenshots](Hands-on%20Lab/Snowflake%20Hands-on%20Lab%20Report.pdf) is a PDF.
+This repo holds three parts. Together they cover how I build and run Snowflake: platform setup, pipelines, governance and keeping the bill under control.
 
-## Architecture
+| Part | What's inside |
+|---|---|
+| [**retail_warehouse/**](retail_warehouse/) | An end-to-end warehouse on the same retail data as my [dbt](https://github.com/ysapenov/dbt) and [SQL](https://github.com/ysapenov/SQL) repos. It covers RBAC, per-workload warehouses, resource monitors, staged loading, Snowpipe, Streams and Tasks, SCD2, Dynamic Tables, Snowpark Python, Data Metric Functions, masking and row access |
+| [**cost_toolkit/**](cost_toolkit/) | `ACCOUNT_USAGE` queries I use to find where credits go and how to cut them: cost per warehouse, user and query pattern, right-sizing signals, spilling, pruning, storage and pipeline health |
+| [**labs/snowpro-hands-on-lab/**](labs/snowpro-hands-on-lab/) | My SnowPro Core prep lab: TPC-H on Azure, 3NF → star schema, Snowpipe, and performance experiments |
+
+## Retail warehouse
 
 ```mermaid
 flowchart LR
-    A[Azure Blob Storage<br/>TPC-H CSV / DSV] -->|External stage<br/>+ file formats| B[CORE_DWH<br/>3NF, as-is]
-    A -. Event Grid → Storage Queue .->|Snowpipe<br/>auto-ingest| B
-    B -->|Streams → Procedures → Tasks<br/>every 30 min, only when new data| C[DATA_MART<br/>star schema]
-    C --> D[Power BI dashboard]
-    C --> E[DBeaver / SnowSQL]
+    F[CSV extracts] -->|PUT + COPY INTO<br/>validation, file lineage| RAW
+    B[(Azure Blob)] -. Snowpipe<br/>auto-ingest .-> RAW
+    subgraph RETAIL database
+        RAW[RAW<br/>tables + stream] -->|views, dedup| STG[STAGING]
+        RAW -->|Stream → Task → SQL proc| SCD[dim_product_history<br/>SCD Type 2]
+        STG --> FCT[fct_sales<br/>Dynamic Table]
+        SCD --> FCT
+        FCT --> DAY[fct_sales_daily<br/>Dynamic Table, 15 min lag]
+        FCT -->|child task<br/>Snowpark Python| SEG[customer_segments<br/>RFM]
+    end
+    DAY --> PBI[Power BI<br/>bi_wh, retail_analyst]
+    SEG --> PBI
 ```
 
-## Steps and code
+Run the scripts in order in a Snowflake worksheet. A free trial works, but pick **Enterprise edition** for steps 08 and 09.
 
-| # | Step | SQL | Snowflake features |
-|---|---|---|---|
-| 1-2 | Database, stage and file formats | [01_file_formats.sql](Hands-on%20Lab/sql/01_file_formats.sql) | External stage (Azure SAS), CSV and DSV file formats |
-| 3a | Load the 3NF core layer | [02_core_dwh_load.sql](Hands-on%20Lab/sql/02_core_dwh_load.sql) | `COPY INTO` with transforms that fix decimal commas and `DD.MM.YY` dates |
-| 3b | Build the star-schema mart | [03_data_mart_star_schema.sql](Hands-on%20Lab/sql/03_data_mart_star_schema.sql) | CTAS, denormalized dimensions |
-| 3c | Automate incremental loads | [04_streams_procedures_tasks.sql](Hands-on%20Lab/sql/04_streams_procedures_tasks.sql) | **Streams**, **SQL stored procedures**, **Tasks** with `SYSTEM$STREAM_HAS_DATA` |
-| 5 | Performance experiments | [05_performance.sql](Hands-on%20Lab/sql/05_performance.sql) | Warehouse sizing, result cache, 3NF vs star schema |
-| 6 | Platform features | [06_clone_time_travel_sharing.sql](Hands-on%20Lab/sql/06_clone_time_travel_sharing.sql) | Zero-copy cloning, Time Travel (`UNDROP`), reader-account data sharing |
-| 7 | Continuous ingestion | [07_snowpipe_auto_ingest.sql](Hands-on%20Lab/sql/07_snowpipe_auto_ingest.sql) | **Snowpipe** auto-ingest with an Azure notification integration |
-| 8 | Partner Connect | (UI) | Fivetran sync from Google Drive; explored Matillion |
+| # | Script | Snowflake features |
+|---|---|---|
+| 01 | [setup/01_rbac_and_warehouses.sql](retail_warehouse/setup/01_rbac_and_warehouses.sql) | Functional roles (loader, engineer, analyst), **one warehouse per workload**, **resource monitor** with notify and suspend, statement timeout, future grants |
+| 02 | [ingest/02_stage_and_copy.sql](retail_warehouse/ingest/02_stage_and_copy.sql) | File format, internal stage, `VALIDATION_MODE` dry run, `COPY INTO` with `METADATA$FILENAME` lineage, `COPY_HISTORY` |
+| 03 | [ingest/03_snowpipe_template.sql](retail_warehouse/ingest/03_snowpipe_template.sql) | Storage and notification integrations, external stage, **Snowpipe** auto-ingest |
+| 04 | [transform/04_staging_views.sql](retail_warehouse/transform/04_staging_views.sql) | Typed views, dedup of re-sent files with `QUALIFY` |
+| 05 | [transform/05_scd2_stream_task.sql](retail_warehouse/transform/05_scd2_stream_task.sql) | **Stream** → **Snowflake Scripting procedure** (transactional SCD2) → **Task** that runs only when the stream has data |
+| 06 | [transform/06_dynamic_tables.sql](retail_warehouse/transform/06_dynamic_tables.sql) | **Dynamic Tables** with `TARGET_LAG` and `DOWNSTREAM`, point-in-time cost join, refresh monitoring |
+| 07 | [snowpark/07_customer_segments.sql](retail_warehouse/snowpark/07_customer_segments.sql) | **Snowpark Python** procedure (RFM with window functions) as a **child task** in a task graph |
+| 08 | [quality/08_data_metric_functions.sql](retail_warehouse/quality/08_data_metric_functions.sql) | System and custom **Data Metric Functions**, `TRIGGER_ON_CHANGES` schedule |
+| 09 | [governance/09_masking_row_access_tags.sql](retail_warehouse/governance/09_masking_row_access_tags.sql) | **Tag-based masking** of PII, **row access policy** driven by a mapping table |
+| | [teardown.sql](retail_warehouse/teardown.sql) | Removes everything |
 
-## What I measured
+**Design choices**
+- **Separate warehouses for load, transform and BI.** Each workload's cost shows up separately, and Power BI never queues behind a load. BI gets a longer `AUTO_SUSPEND` to keep the cache warm.
+- **Dynamic Tables for marts, Streams and Tasks for SCD2.** Declarative refresh suits aggregates. History tracking needs explicit close-and-open logic in one transaction.
+- **Point-in-time costing.** `fct_sales` joins each line to the product version valid on its order date, so margin history doesn't change when prices do.
+- **Policies on tags, not columns.** A new column tagged `pii` is masked automatically.
 
-- **Warehouse size:** XL ran queries faster than XS, but XS *compiled* faster. Execution time and compilation overhead scale differently.
-- **Result cache:** the same query ran about **15× faster** from the result cache. I disabled `USE_CACHED_RESULT` to benchmark fairly.
-- **3NF vs star schema:** the TPC-H revenue-by-nation query ran in **1.2 s on the star schema versus 1.6 s on 3NF**, because the mart needs 2 joins where 3NF needs 4.
-- **Cloning:** a zero-copy clone of the orders mart finished in under a second.
+The data is the same synthetic set as the dbt and SQL repos, in [`data/`](data/): 6 stores, 40 products, 8,505 orders and 16,948 order lines.
 
-## In production
+> CI checks that every script parses as Snowflake SQL. It can't execute them without a Snowflake account. The Data Metric Function file is excluded from that check, because the parser doesn't support DMF syntax yet.
 
-I've used Snowflake in two projects, mainly as the warehouse behind Power BI reports. See also:
-- [Snowflake Performance Power BI template](https://github.com/ysapenov/PowerBI/tree/main/templates/snowflake%20performance), which monitors queueing and spilled data from `account_usage`
-- [dbt](https://github.com/ysapenov/dbt), including the fact-segmentation patterns I used on Snowflake to make large fact tables fit Power BI import mode
-- [RetailBench-Agents](https://github.com/ysapenov/retailbench-agents): Snowflake Cortex Agents and semantic views, compared with Microsoft Fabric data agents
+## Cost toolkit
+
+| Query | Answers |
+|---|---|
+| [01_credits_by_warehouse](cost_toolkit/01_credits_by_warehouse.sql) | What does each warehouse cost per day, compute plus cloud services? |
+| [02_cost_per_query_and_user](cost_toolkit/02_cost_per_query_and_user.sql) | Which users and recurring query patterns spend the credits (`QUERY_ATTRIBUTION_HISTORY`)? |
+| [03_warehouse_right_sizing](cost_toolkit/03_warehouse_right_sizing.sql) | Should a warehouse scale up (remote spilling), scale out (queueing) or scale down (idle)? |
+| [04_expensive_and_failing_queries](cost_toolkit/04_expensive_and_failing_queries.sql) | Which queries are worth tuning: slow, poorly pruned, spilling or failing? |
+| [05_storage_and_unused_tables](cost_toolkit/05_storage_and_unused_tables.sql) | Where does storage go (active, Time Travel, Fail-safe), and which big tables has nobody read in 90 days? |
+| [06_pipeline_health](cost_toolkit/06_pipeline_health.sql) | Task failures, Snowpipe errors, Dynamic Tables missing their lag, resource monitor headroom |
+
+These pair with my [Snowflake Performance Power BI template](https://github.com/ysapenov/PowerBI/tree/main/templates/snowflake%20performance), which visualizes queueing and spilling from the same views.
