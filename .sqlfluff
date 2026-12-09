@@ -1,0 +1,6 @@
+[sqlfluff]
+dialect = snowflake
+templater = raw
+# CI gate = the SQL must parse in the Snowflake dialect. Style rules are advisory only.
+# (style rules are not enforced; CI runs `sqlfluff parse`)
+max_line_length = 130

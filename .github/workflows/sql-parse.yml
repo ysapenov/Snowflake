@@ -1,0 +1,20 @@
+name: SQL parse
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  parse:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "sqlfluff>=4.0,<5"
+      - name: Every script must parse as Snowflake SQL
+        run: |
+          sqlfluff parse retail_warehouse > /dev/null
+          sqlfluff parse cost_toolkit > /dev/null

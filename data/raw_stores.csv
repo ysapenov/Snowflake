@@ -1,0 +1,7 @@
+store_id,store_name,city,state,channel,opened_on
+1,Downtown Flagship,Indianapolis,IN,store,2019-03-01
+2,Northside Mall,Indianapolis,IN,store,2020-06-15
+3,Lakefront,Chicago,IL,store,2018-09-01
+4,River North,Chicago,IL,store,2021-04-10
+5,Short North,Columbus,OH,store,2022-02-20
+6,Web Store,Online,NA,online,2018-01-01

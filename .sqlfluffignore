@@ -1,0 +1,2 @@
+# sqlfluff 4.x cannot parse Data Metric Function DDL yet (valid Snowflake syntax).
+retail_warehouse/quality/08_data_metric_functions.sql
